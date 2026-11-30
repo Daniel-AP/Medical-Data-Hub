@@ -5,15 +5,17 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 
 const apiUrl = process.env.APPOINTMENT_TEST_API_URL;
 const setupUrl = process.env.APPOINTMENT_TEST_DATABASE_SETUP_URL;
+const readerUrl = process.env.APPOINTMENT_TEST_OLAP_READER_URL;
 const administratorToken = process.env.APPOINTMENT_TEST_ADMIN_TOKEN;
 const receptionToken = process.env.APPOINTMENT_TEST_RECEPTION_TOKEN;
 const professionalToken = process.env.APPOINTMENT_TEST_PROFESSIONAL_TOKEN;
 const platformToken = process.env.APPOINTMENT_TEST_PLATFORM_TOKEN;
-if(!apiUrl || !setupUrl || !administratorToken || !receptionToken || !professionalToken || !platformToken) {
-	throw new Error("Configure the appointment test API, disposable database, and Keycloak tokens");
+if(!apiUrl || !setupUrl || !readerUrl || !administratorToken || !receptionToken || !professionalToken || !platformToken) {
+	throw new Error("Configure the appointment test API, disposable database, OLAP reader, and Keycloak tokens");
 }
 
 const setup = new Pool({ connectionString: setupUrl });
+const reader = new Pool({ connectionString: readerUrl });
 const professionalId = randomUUID();
 const userId = randomUUID();
 let patientId: string;
@@ -90,6 +92,20 @@ const readVersion = async () => {
 	return BigInt(row.version);
 };
 
+const readSourceAppointments = async (...appointmentIds: string[]) => {
+
+	const { rows } = await reader.query(
+		`SELECT clinic_id, appointment_id, professional_id, service_id, created_at,
+		        start_at, end_at, state, previous_appointment_id, version
+		 FROM public.appointments WHERE appointment_id = ANY($1::uuid[])
+		 ORDER BY previous_appointment_id NULLS FIRST`,
+		[appointmentIds],
+	);
+
+	return rows;
+
+};
+
 const waitForWriters = (count: number) => vi.waitFor(async () => {
 
 	const { rows: [row] } = await setup.query("SELECT COUNT(*)::int AS count FROM pg_stat_activity WHERE usename = 'medical_data_hub_api' AND wait_event_type = 'Lock'");
@@ -162,7 +178,7 @@ afterAll(async () => {
 	await setup.query("DELETE FROM public.professionals WHERE professional_id = ANY($1::uuid[])", [professionalIds]);
 	await setup.query("DELETE FROM public.users WHERE user_id = ANY($1::uuid[])", [[userId, otherUserId]]);
 	await setup.query("DELETE FROM public.services WHERE service_id = $1", [serviceId]);
-	await setup.end();
+	await Promise.all([setup.end(), reader.end()]);
 
 });
 
@@ -345,6 +361,10 @@ it("reschedules with an inactive service and source user while preserving the re
 			state: "reserved", version: "1", previous_appointment_id: original.appointmentId, ...availability },
 	]);
 	expect(rows[1].created_at.getTime()).toBeGreaterThanOrEqual(before.queried_at.getTime());
+	expect(await readSourceAppointments(original.appointmentId, replacement.appointmentId)).toEqual([
+		expect.objectContaining({ appointment_id: original.appointmentId, state: "rescheduled", version: "2", previous_appointment_id: null }),
+		expect.objectContaining({ appointment_id: replacement.appointmentId, state: "reserved", version: "1", previous_appointment_id: original.appointmentId }),
+	]);
 	expect(await readVersion()).toBe(version+1n);
 	expect((await rescheduleAppointment(original.appointmentId)).status).toBe(409);
 	const next = await rescheduleAppointment(replacement.appointmentId, { professionalId: otherProfessionalId.toUpperCase(), startAt });
@@ -448,6 +468,9 @@ it("cancels a historical replacement without agenda locks and commits its reason
 		const { rows } = await setup.query("SELECT state, version, cancellation_reason, cancelled_by_user_id, previous_appointment_id, xmin::text AS transaction_id FROM public.appointments WHERE appointment_id = $1", [replacement.appointmentId]);
 		const availability = (await setup.query("SELECT xmin::text AS transaction_id FROM public.clinic_availability_versions WHERE clinic_id = $1", [clinic.clinicId])).rows[0];
 		expect(rows).toEqual([{ state: "cancelled", version: "2", cancellation_reason: cancellationReason, cancelled_by_user_id: clinic.actorUserId, previous_appointment_id: original.appointmentId, ...availability }]);
+		expect(await readSourceAppointments(replacement.appointmentId)).toEqual([
+			expect.objectContaining({ appointment_id: replacement.appointmentId, state: "cancelled", version: "2" }),
+		]);
 		expect(await readVersion()).toBe(version+1n);
 		expect((await cancelAppointment(original.appointmentId)).status).toBe(409);
 		expect((await cancelAppointment(replacement.appointmentId)).status).toBe(409);
@@ -544,6 +567,9 @@ it.each(["attended", "absent"])("records %s without agenda locks and commits one
 		const { rows } = await setup.query("SELECT state, version, cancellation_reason, cancelled_by_user_id, xmin::text AS transaction_id FROM public.appointments WHERE appointment_id = $1", [appointment.appointmentId]);
 		const availability = (await setup.query("SELECT xmin::text AS transaction_id FROM public.clinic_availability_versions WHERE clinic_id = $1", [clinic.clinicId])).rows[0];
 		expect(rows).toEqual([{ state, version: "2", cancellation_reason: null, cancelled_by_user_id: null, ...availability }]);
+		expect(await readSourceAppointments(appointment.appointmentId)).toEqual([
+			expect.objectContaining({ appointment_id: appointment.appointmentId, state, version: "2" }),
+		]);
 		expect(await readVersion()).toBe(version+1n);
 		expect((await recordAppointmentOutcome(appointment.appointmentId, { state: state === "attended" ? "absent" : "attended" })).status).toBe(409);
 		expect((await cancelAppointment(appointment.appointmentId)).status).toBe(409);
@@ -651,6 +677,50 @@ it("books a reserved appointment with the protected service duration and one com
 		created_at: expect.any(Date), state: "reserved", version: "1",
 		previous_appointment_id: null, cancelled_by_user_id: null, cancellation_reason: null, transaction_id: availability.transaction_id,
 	}]);
+	expect(await readSourceAppointments(result.appointmentId)).toEqual([{
+		clinic_id: clinic.clinicId, appointment_id: result.appointmentId, professional_id: professionalId, service_id: serviceId,
+		created_at: rows[0].created_at, start_at: new Date(bookingStart), end_at: new Date(Date.parse(bookingStart)+clinic.durationMinutes*60_000),
+		state: "reserved", previous_appointment_id: null, version: "1",
+	}]);
 	expect(BigInt(availability.version)).toBe(version+1n);
 
+});
+
+it("reads the source appointments and dimensions across clinics as the OLAP login in UTC", async () => {
+
+	const { rows: identity } = await reader.query("SELECT current_user AS role, current_setting('TimeZone') AS time_zone");
+	expect(identity).toEqual([{ role: "medical_data_hub_olap_reader", time_zone: "UTC" }]);
+
+	const sources = await Promise.all([
+		reader.query("SELECT DISTINCT clinic_id FROM public.appointments"),
+		reader.query("SELECT clinic_id, name, time_zone FROM public.clinics"),
+		reader.query("SELECT clinic_id, professional_id, specialty_id FROM public.professionals"),
+		reader.query("SELECT clinic_id, service_id, specialty_id, name, duration_minutes FROM public.services"),
+		reader.query("SELECT clinic_id, specialty_id, name FROM public.specialties"),
+	]);
+	for(const { rows } of sources) {
+		const clinicIds = new Set(rows.map((row) => row.clinic_id));
+		expect(clinicIds.has(clinic.clinicId)).toBe(true);
+		expect(clinicIds.size).toBeGreaterThan(1);
+	}
+
+});
+
+it.each([
+	["patient data", "SELECT 1 FROM public.patients LIMIT 0"],
+	["clinical notes", "SELECT 1 FROM public.clinical_notes LIMIT 0"],
+	["user data", "SELECT 1 FROM public.users LIMIT 0"],
+	["audit records", "SELECT 1 FROM public.audit_records LIMIT 0"],
+	["appointment patient IDs", "SELECT patient_id FROM public.appointments LIMIT 0"],
+	["cancelling user IDs", "SELECT cancelled_by_user_id FROM public.appointments LIMIT 0"],
+	["cancellation reasons", "SELECT cancellation_reason FROM public.appointments LIMIT 0"],
+	["professional user IDs", "SELECT user_id FROM public.professionals LIMIT 0"],
+	["service activity flags", "SELECT is_active FROM public.services LIMIT 0"],
+	["appointment metadata lookup", "SELECT public.resolve_appointment_references(NULL, NULL)"],
+	["appointment inserts", "INSERT INTO public.appointments (clinic_id) SELECT clinic_id FROM public.appointments WHERE false"],
+	["appointment updates", "UPDATE public.appointments SET state = 'attended' WHERE false"],
+	["appointment deletes", "DELETE FROM public.appointments WHERE false"],
+	["the reception role", "SET ROLE reception"],
+])("denies the OLAP reader access to %s", async (_operation, query) => {
+	await expect(reader.query(query)).rejects.toMatchObject({ code: "42501" });
 });

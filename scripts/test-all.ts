@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
+import { Client } from "pg";
 import { getTestComposeArguments, getTestComposeEnvironment, usePublishedAddress } from "./test-compose.ts";
 import { signInTestAdministrator, signInTestUser } from "./test-keycloak.ts";
 
@@ -33,6 +34,37 @@ const runVitest = (env: NodeJS.ProcessEnv, config?: string) => {
 	const configArguments = config ? ["--config", config] : [];
 
 	return run(process.execPath, ["node_modules/vitest/vitest.mjs", "run", ...configArguments], env, signal);
+};
+
+const configureTestOlapReader = async (setupUrl: string) => {
+
+	const url = new URL(setupUrl);
+	url.username = "medical_data_hub_olap_reader";
+	url.password = randomUUID();
+	const setup = new Client({ connectionString: setupUrl });
+	try {
+
+		await setup.connect();
+		await setup.query("BEGIN");
+		await setup.query("SELECT pg_catalog.set_config('app.olap_reader_password', $1, true)", [url.password]);
+		await setup.query(`
+			DO $setup$
+			BEGIN
+			    EXECUTE pg_catalog.format(
+			        'ALTER ROLE medical_data_hub_olap_reader PASSWORD %L',
+			        pg_catalog.current_setting('app.olap_reader_password')
+			    );
+			END
+			$setup$;
+		`);
+		await setup.query("COMMIT");
+
+	} finally {
+		await setup.end();
+	}
+
+	return url.href;
+
 };
 
 const getHttpEnvironment = async (issuer: string, apiUrl: string, setupUrl: string, redisUrl: string) => {
@@ -114,6 +146,7 @@ const runComposeTests = async () => {
 		console.log("Running PostgreSQL integration tests");
 		await runVitest(databaseEnv, "vitest-database.config.ts");
 
+		const readerUrl = await configureTestOlapReader(setupUrl);
 		const httpEnv = await getHttpEnvironment(issuer, "http://"+apiAddress, setupUrl, "redis://"+redisAddress);
 		const adminToken = await signInTestAdministrator(
 			keycloakUrl, keycloakConfig.KC_BOOTSTRAP_ADMIN_USERNAME, keycloakConfig.KC_BOOTSTRAP_ADMIN_PASSWORD, signal,
@@ -122,6 +155,7 @@ const runComposeTests = async () => {
 		await runVitest({
 			...databaseEnv,
 			...httpEnv,
+			APPOINTMENT_TEST_OLAP_READER_URL: readerUrl,
 			CLINIC_TEST_KEYCLOAK_URL: keycloakUrl,
 			CLINIC_TEST_KEYCLOAK_ADMIN_TOKEN: adminToken,
 			KEYCLOAK_CLIENT_ID: apiConfig.KEYCLOAK_CLIENT_ID,
