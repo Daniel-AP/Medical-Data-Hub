@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import type { Appointment, Professional, User } from "../../../src/generated/prisma/client.js";
 
 type LocalUser = Pick<User, "userId" | "clinicId"> & { role: string };
+type AppointmentRecord = Omit<Appointment, "createdAt" | "version">;
 
 const setupConnectionString = process.env.DATABASE_SETUP_URL;
 const apiConnectionString = process.env.DATABASE_URL;
@@ -16,9 +17,9 @@ const insertQuery = `INSERT INTO public.appointments (clinic_id, patient_id, pro
     VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::timestamptz, $6::timestamptz)`;
 let users: LocalUser[];
 let administrator: LocalUser;
-let appointments: Appointment[];
-let target: Appointment;
-let foreignAppointment: Appointment;
+let appointments: AppointmentRecord[];
+let target: AppointmentRecord;
+let foreignAppointment: AppointmentRecord;
 let startAt: Date;
 let endAt: Date;
 
@@ -39,7 +40,7 @@ beforeAll(async () => {
 		'SELECT professional_id AS "professionalId" FROM public.professionals WHERE user_id = $1::uuid',
 		[professionalActor.userId],
 	);
-	const appointmentResult = await setup.query<Appointment>(`
+	const appointmentResult = await setup.query<AppointmentRecord>(`
         SELECT appointment_id AS "appointmentId", clinic_id AS "clinicId", patient_id AS "patientId",
             professional_id AS "professionalId", service_id AS "serviceId", start_at AS "startAt", end_at AS "endAt", state,
             previous_appointment_id AS "previousAppointmentId", cancelled_by_user_id AS "cancelledByUserId", cancellation_reason AS "cancellationReason"
@@ -90,6 +91,22 @@ it("reads only same-clinic appointment records as reception", async () => {
         FROM public.appointments ORDER BY appointment_id
     `);
 	expect(rows).toEqual(appointments.filter((appointment) => appointment.clinicId === actor.clinicId));
+
+});
+
+it("rolls back the appointment version with its state", async () => {
+
+	const values = [target.appointmentId];
+	await api.query("SAVEPOINT before_transition");
+	const { rows: updated } = await api.query(
+		"UPDATE public.appointments SET state = 'attended' WHERE appointment_id = $1 RETURNING state, version",
+		values,
+	);
+	expect(updated).toEqual([{ state: "attended", version: "2" }]);
+
+	await api.query("ROLLBACK TO SAVEPOINT before_transition");
+	const { rows: restored } = await api.query("SELECT state, version FROM public.appointments WHERE appointment_id = $1", values);
+	expect(restored).toEqual([{ state: "reserved", version: "1" }]);
 
 });
 

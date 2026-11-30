@@ -319,12 +319,16 @@ it("reschedules with an inactive service and source user while preserving the re
 	await setup.query("UPDATE public.services SET is_active = false WHERE service_id = $1", [serviceId]);
 	await setup.query("UPDATE public.users SET is_active = false WHERE user_id = $1", [userId]);
 	const version = await readVersion();
+	const { rows: [before] } = await setup.query(
+		"SELECT created_at, clock_timestamp()::timestamptz(3) AS queried_at FROM public.appointments WHERE appointment_id = $1",
+		[original.appointmentId],
+	);
 	const response = await rescheduleAppointment(original.appointmentId, { professionalId: otherProfessionalId.toUpperCase(), startAt }, administratorToken);
 	expect(response.status).toBe(201);
 	const replacement = await response.json();
 	expect(replacement).toEqual({ appointmentId: expect.any(String) });
 	const { rows } = await setup.query(
-		`SELECT appointment_id, clinic_id, patient_id, professional_id, service_id, start_at, end_at, state,
+		`SELECT appointment_id, clinic_id, patient_id, professional_id, service_id, start_at, end_at, created_at, state, version,
 		        previous_appointment_id, cancelled_by_user_id, cancellation_reason, xmin::text AS transaction_id
 		 FROM public.appointments WHERE professional_id = ANY($1::uuid[]) ORDER BY previous_appointment_id NULLS FIRST`,
 		[professionalIds],
@@ -335,9 +339,12 @@ it("reschedules with an inactive service and source user while preserving the re
 	};
 	const availability = (await setup.query("SELECT xmin::text AS transaction_id FROM public.clinic_availability_versions WHERE clinic_id = $1", [clinic.clinicId])).rows[0];
 	expect(rows).toEqual([
-		{ ...common, appointment_id: original.appointmentId, professional_id: professionalId, state: "rescheduled", previous_appointment_id: null, ...availability },
-		{ ...common, appointment_id: replacement.appointmentId, professional_id: otherProfessionalId, state: "reserved", previous_appointment_id: original.appointmentId, ...availability },
+		{ ...common, appointment_id: original.appointmentId, professional_id: professionalId, created_at: before.created_at,
+			state: "rescheduled", version: "2", previous_appointment_id: null, ...availability },
+		{ ...common, appointment_id: replacement.appointmentId, professional_id: otherProfessionalId, created_at: expect.any(Date),
+			state: "reserved", version: "1", previous_appointment_id: original.appointmentId, ...availability },
 	]);
+	expect(rows[1].created_at.getTime()).toBeGreaterThanOrEqual(before.queried_at.getTime());
 	expect(await readVersion()).toBe(version+1n);
 	expect((await rescheduleAppointment(original.appointmentId)).status).toBe(409);
 	const next = await rescheduleAppointment(replacement.appointmentId, { professionalId: otherProfessionalId.toUpperCase(), startAt });
@@ -438,9 +445,9 @@ it("cancels a historical replacement without agenda locks and commits its reason
 		const response = await cancelAppointment(replacement.appointmentId, { cancellationReason });
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual(replacement);
-		const { rows } = await setup.query("SELECT state, cancellation_reason, cancelled_by_user_id, previous_appointment_id, xmin::text AS transaction_id FROM public.appointments WHERE appointment_id = $1", [replacement.appointmentId]);
+		const { rows } = await setup.query("SELECT state, version, cancellation_reason, cancelled_by_user_id, previous_appointment_id, xmin::text AS transaction_id FROM public.appointments WHERE appointment_id = $1", [replacement.appointmentId]);
 		const availability = (await setup.query("SELECT xmin::text AS transaction_id FROM public.clinic_availability_versions WHERE clinic_id = $1", [clinic.clinicId])).rows[0];
-		expect(rows).toEqual([{ state: "cancelled", cancellation_reason: cancellationReason, cancelled_by_user_id: clinic.actorUserId, previous_appointment_id: original.appointmentId, ...availability }]);
+		expect(rows).toEqual([{ state: "cancelled", version: "2", cancellation_reason: cancellationReason, cancelled_by_user_id: clinic.actorUserId, previous_appointment_id: original.appointmentId, ...availability }]);
 		expect(await readVersion()).toBe(version+1n);
 		expect((await cancelAppointment(original.appointmentId)).status).toBe(409);
 		expect((await cancelAppointment(replacement.appointmentId)).status).toBe(409);
@@ -534,9 +541,9 @@ it.each(["attended", "absent"])("records %s without agenda locks and commits one
 		const response = await recordAppointmentOutcome(appointment.appointmentId, { state });
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ appointmentId: appointment.appointmentId });
-		const { rows } = await setup.query("SELECT state, cancellation_reason, cancelled_by_user_id, xmin::text AS transaction_id FROM public.appointments WHERE appointment_id = $1", [appointment.appointmentId]);
+		const { rows } = await setup.query("SELECT state, version, cancellation_reason, cancelled_by_user_id, xmin::text AS transaction_id FROM public.appointments WHERE appointment_id = $1", [appointment.appointmentId]);
 		const availability = (await setup.query("SELECT xmin::text AS transaction_id FROM public.clinic_availability_versions WHERE clinic_id = $1", [clinic.clinicId])).rows[0];
-		expect(rows).toEqual([{ state, cancellation_reason: null, cancelled_by_user_id: null, ...availability }]);
+		expect(rows).toEqual([{ state, version: "2", cancellation_reason: null, cancelled_by_user_id: null, ...availability }]);
 		expect(await readVersion()).toBe(version+1n);
 		expect((await recordAppointmentOutcome(appointment.appointmentId, { state: state === "attended" ? "absent" : "attended" })).status).toBe(409);
 		expect((await cancelAppointment(appointment.appointmentId)).status).toBe(409);
@@ -632,7 +639,7 @@ it("books a reserved appointment with the protected service duration and one com
 	const result = await response.json();
 	expect(result).toEqual({ appointmentId: expect.any(String) });
 	const { rows } = await setup.query(
-		`SELECT clinic_id, patient_id, professional_id, service_id, start_at, end_at, state,
+		`SELECT clinic_id, patient_id, professional_id, service_id, start_at, end_at, created_at, state, version,
 		        previous_appointment_id, cancelled_by_user_id, cancellation_reason, xmin::text AS transaction_id
 		 FROM public.appointments WHERE appointment_id = $1`,
 		[result.appointmentId],
@@ -640,7 +647,8 @@ it("books a reserved appointment with the protected service duration and one com
 	const { rows: [availability] } = await setup.query("SELECT version, xmin::text AS transaction_id FROM public.clinic_availability_versions WHERE clinic_id = $1", [clinic.clinicId]);
 	expect(rows).toEqual([{
 		clinic_id: clinic.clinicId, patient_id: patientId, professional_id: professionalId, service_id: serviceId,
-		start_at: new Date(bookingStart), end_at: new Date(Date.parse(bookingStart)+clinic.durationMinutes*60_000), state: "reserved",
+		start_at: new Date(bookingStart), end_at: new Date(Date.parse(bookingStart)+clinic.durationMinutes*60_000),
+		created_at: expect.any(Date), state: "reserved", version: "1",
 		previous_appointment_id: null, cancelled_by_user_id: null, cancellation_reason: null, transaction_id: availability.transaction_id,
 	}]);
 	expect(BigInt(availability.version)).toBe(version+1n);

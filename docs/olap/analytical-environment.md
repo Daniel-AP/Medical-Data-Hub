@@ -1,6 +1,6 @@
 # Analytical Service Environment
 
-The analytical Compose file follows the Phase 2 assignment diagram. It can run on its own or be combined with the OLTP Compose file. [Analytical Compose](../docker-compose.analytics.yml), [OLTP Compose](../docker-compose.yml).
+The analytical Compose file follows the Phase 2 assignment diagram. It can run on its own or be combined with the OLTP Compose file. [Analytical Compose](../../docker-compose.analytics.yml), [OLTP Compose](../../docker-compose.yml).
 
 ```mermaid
 flowchart LR
@@ -26,7 +26,7 @@ Airflow runs in standalone mode for local development. The Airflow orchestration
 | `superset` | Superset 6.1.0, PyHive 0.7.0 | Listens at `superset:8088`. Registers the Spark SQL connection at startup using `SPARK_SQL_URI` and persists local metadata in `superset-data`. |
 | `airflow` | Airflow 3.4.0 | Listens at `airflow:8080` and persists local metadata in `airflow-data`. |
 
-Both Spark processes use `local[2]`, the same configuration, and Hive client libraries packaged in their image. The metastore holds schemas, locations, and partition metadata. Table rows live in Parquet under `file:/warehouse`. The analytics file publishes no host ports. [Spark configuration](../infra/analytics/spark/spark-defaults.conf).
+Both Spark processes use `local[2]`, the same configuration, and Hive client libraries packaged in their image. The metastore holds schemas, locations, and partition metadata. Table rows live in Parquet under `file:/warehouse`. The analytics file publishes no host ports. [Spark configuration](../../infra/analytics/spark/spark-defaults.conf).
 
 ## Catalog check
 

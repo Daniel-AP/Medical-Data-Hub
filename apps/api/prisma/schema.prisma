@@ -208,7 +208,9 @@ model Appointment {
   serviceId String @map("service_id") @db.Uuid
   startAt DateTime @map("start_at") @db.Timestamptz(3)
   endAt DateTime @map("end_at") @db.Timestamptz(3)
+  createdAt DateTime? @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(3)
   state AppointmentState @default(reserved)
+  version BigInt @default(1)
   previousAppointmentId String? @map("previous_appointment_id") @db.Uuid
   cancelledByUserId String? @map("cancelled_by_user_id") @db.Uuid
   cancellationReason String? @map("cancellation_reason") @db.VarChar(500)
