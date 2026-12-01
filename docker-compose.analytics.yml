@@ -59,7 +59,21 @@ services:
     spark-job:
         <<: *spark
         profiles: ["jobs"]
+        volumes:
+            - analytics-warehouse:/warehouse
+            - analytics-raw:/raw:ro
         entrypoint: ["/opt/spark/bin/spark-submit"]
+
+    extract-source-batch:
+        build:
+            context: .
+            dockerfile: infra/analytics/extraction/Dockerfile
+        profiles: ["jobs"]
+        environment:
+            OLAP_READER_URL: ${OLAP_READER_URL:-}
+            RAW_BATCH_DIRECTORY: /raw
+        volumes:
+            - analytics-raw:/raw
 
     superset:
         build: ./infra/analytics/superset
@@ -97,6 +111,7 @@ services:
 
 volumes:
     analytics-warehouse:
+    analytics-raw:
     hive-postgres-data:
     superset-data:
     airflow-data:
