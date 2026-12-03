@@ -2,6 +2,7 @@ import argparse
 import json
 import shutil
 from datetime import datetime, timezone
+from pathlib import Path
 from publication import completedBatchIds, parseBatchId, rawPath, readPublication, stageDirectory, warehouseName, warehousePath, writePublication
 from pyspark.sql import SparkSession, Window, functions as sql
 from pyspark.sql.types import StructType
@@ -266,14 +267,18 @@ def prepareBatch(spark, batchId):
 		frame.write.parquet(str(stagePath/"quarantine"/table))
 
 	emptyMonths = [month for month in months if not (stagePath/"fact_appointment"/f"scheduled_month={month}").is_dir()]
-	writePublication({
+	publication = {
 		"batch_id": batchId, "status": "prepared", "row_counts": rowCounts,
 		"partitions": dict.fromkeys(months, "pending"), "empty_months": emptyMonths,
 		"appointment_counts": {
 			"read_count": readCount, "valid_count": readCount-rejectedCount,
 			"rejected_count": rejectedCount, "applied_count": appliedCount,
 		},
-	})
+	}
+	lastCompletion = readPublication(batchId).get("completed_at")
+	if lastCompletion is not None:
+		publication["completed_at"] = lastCompletion
+	writePublication(publication)
 
 
 def validateBatch(spark, publication):
@@ -334,6 +339,9 @@ def publishBatch(spark, publication):
 
 	if publication["partitions"]:
 		spark.sql(f"REPAIR TABLE {warehouseName}.fact_appointment SYNC PARTITIONS")
+
+	for statement in Path(__file__).with_name("warehouse-views.sql").read_text(encoding="utf-8").strip().rstrip(";").split(";"):
+		spark.sql(statement)
 
 	replaceDirectory(stagePath/"quarantine", warehousePath/"quarantine"/str(batchId))
 	publication["status"] = "complete"
