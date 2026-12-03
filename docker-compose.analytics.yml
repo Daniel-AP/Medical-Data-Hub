@@ -52,8 +52,8 @@ services:
             - bash
             - -ec
             - |
-                status="$$(python3 /opt/analytics/warehouse/publication.py)"
-                if [ "$$status" = publishing ]; then
+                pending="$$(python3 /opt/analytics/warehouse/publication.py pending)"
+                if [ -n "$$pending" ]; then
                     echo 'A warehouse publication is pending' >&2
                     exit 1
                 fi
