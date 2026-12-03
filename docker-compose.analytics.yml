@@ -1,5 +1,7 @@
 x-spark: &spark
-    build: ./infra/analytics/spark
+    build:
+        context: ./infra/analytics
+        dockerfile: spark/Dockerfile
     volumes:
         - analytics-warehouse:/warehouse
     depends_on:
@@ -42,9 +44,6 @@ services:
 
     spark-thrift:
         <<: *spark
-        volumes:
-            - analytics-warehouse:/warehouse
-            - ./infra/analytics/warehouse:/opt/analytics/warehouse:ro
         environment:
             SPARK_NO_DAEMONIZE: "true"
             HIVE_SERVER2_THRIFT_BIND_HOST: "0.0.0.0"
@@ -71,7 +70,6 @@ services:
         volumes:
             - analytics-warehouse:/warehouse
             - analytics-raw:/raw:ro
-            - ./infra/analytics/warehouse:/opt/analytics/warehouse:ro
         entrypoint: ["/opt/spark/bin/spark-submit"]
 
     extract-source-batch:
@@ -104,14 +102,22 @@ services:
                 condition: service_healthy
 
     airflow:
-        image: apache/airflow:slim-3.4.0
+        build: ./infra/analytics/airflow
         command: ["standalone"]
         environment:
             AIRFLOW__CORE__LOAD_EXAMPLES: "false"
             AIRFLOW__CORE__PARALLELISM: "2"
             AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: ""
+            COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
+            COMPOSE_IGNORE_ORPHANS: "true"
+            HIVE_METASTORE_DB_PASSWORD: ${HIVE_METASTORE_DB_PASSWORD:?Set HIVE_METASTORE_DB_PASSWORD}
+            OLAP_READER_URL: ${OLAP_READER_URL:-}
+            SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?Set SUPERSET_SECRET_KEY}
         volumes:
             - airflow-data:/opt/airflow
+            - ./infra/analytics/airflow/dags:/opt/airflow/dags:ro
+            - ./docker-compose.analytics.yml:/opt/medical-data-hub/docker-compose.analytics.yml:ro
+            - /var/run/docker.sock:/var/run/docker.sock
         healthcheck:
             test: ["CMD", "airflow", "jobs", "check", "--job-type", "SchedulerJob", "--local"]
             interval: 10s

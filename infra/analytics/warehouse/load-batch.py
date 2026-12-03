@@ -65,7 +65,7 @@ def readBatch(spark, batchId):
 			raise ValueError(f"Unexpected row count in {path}")
 		sources[table] = frame
 
-	return sources
+	return sources, rowCounts["appointments"]
 
 
 def missingValue(columns):
@@ -205,11 +205,12 @@ def rebuildPartitions(current, facts):
 
 	stored = current.select(*factKeys, sql.col("version").alias("stored_version"), sql.col("scheduled_month").alias("stored_month"))
 	changes = facts.join(stored, factKeys, "left").where("stored_version IS NULL OR version > stored_version").cache()
+	appliedCount = changes.count()
 	affected = changes.select("scheduled_month").unionByName(changes.select(sql.col("stored_month").alias("scheduled_month")))
 	months = sorted(row.scheduled_month for row in affected.dropna().distinct().collect())
 	unchanged = current.where(sql.col("scheduled_month").isin(months)).join(changes.select(*factKeys), factKeys, "left_anti")
 
-	return unchanged.unionByName(changes.select(*facts.columns)), [month.isoformat() for month in months]
+	return unchanged.unionByName(changes.select(*facts.columns)), [month.isoformat() for month in months], appliedCount
 
 
 def prepareBatch(spark, batchId):
@@ -222,10 +223,11 @@ def prepareBatch(spark, batchId):
 	if isinstance(batchId, str):
 		dimensions = {table: current[table] for table in warehouseDimensionKeys}
 		appointments = readReplayAppointments(spark, batchId, dimensions["dim_clinic"])
+		readCount = appointments.count()
 		tables, rejected = {}, {}
 	else:
 
-		sources = readBatch(spark, batchId)
+		sources, readCount = readBatch(spark, batchId)
 		appointments = sources["appointments"]
 		dimensions, rejected = transformDimensions(sources)
 		if current:
@@ -236,9 +238,11 @@ def prepareBatch(spark, batchId):
 		tables = dict(dimensions)
 
 	facts, rejected["appointments"] = transformAppointments(appointments, dimensions)
+	rejectedCount = rejected["appointments"].count()
 	if current:
-		facts, months = rebuildPartitions(current["fact_appointment"], facts)
+		facts, months, appliedCount = rebuildPartitions(current["fact_appointment"], facts)
 	else:
+		appliedCount = facts.count()
 		months = sorted(row.scheduled_month.isoformat() for row in facts.select("scheduled_month").distinct().collect())
 
 	if months or not current:
@@ -265,6 +269,10 @@ def prepareBatch(spark, batchId):
 	writePublication({
 		"batch_id": batchId, "status": "prepared", "row_counts": rowCounts,
 		"partitions": dict.fromkeys(months, "pending"), "empty_months": emptyMonths,
+		"appointment_counts": {
+			"read_count": readCount, "valid_count": readCount-rejectedCount,
+			"rejected_count": rejectedCount, "applied_count": appliedCount,
+		},
 	})
 
 
@@ -352,7 +360,7 @@ def main():
 		print(f"Batch {batchId} is already applied")
 		return
 
-	allowedSteps = {"prepare": ("new", "prepared", "validated", "complete"), "validate": ("prepared",), "publish": ("publishing",)}
+	allowedSteps = {"prepare": ("new", "prepared", "validated", "complete"), "validate": ("prepared", "validated"), "publish": ("publishing",)}
 	if status not in allowedSteps[step]:
 		raise ValueError(f"Cannot {step} batch {batchId} while its status is {status}")
 

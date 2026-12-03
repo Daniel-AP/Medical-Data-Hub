@@ -100,5 +100,7 @@ if __name__ == "__main__":
 			print(pending["batch_id"])
 	elif command == "plan":
 		print(json.dumps(planBatch(*args)))
+	elif command == "read":
+		print(json.dumps(readPublication(parseBatchId(args[0]))))
 	elif command == "begin":
 		beginPublication(parseBatchId(args[0]))
