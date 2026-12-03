@@ -30,10 +30,10 @@ Both Spark processes use `local[2]`, the same configuration, and Hive client lib
 
 ## Catalog check
 
-Run the catalog check from the repository root with Docker Compose and OpenSSL available.
+Run the catalog check from the repository root with Docker Compose and Node.js 24 or later.
 
 ```sh
-bash infra/analytics/checks/verify-catalog.sh
+node infra/analytics/checks/verify-catalog.ts
 ```
 
 The script starts an isolated Compose project with temporary credentials. A PySpark job registers `default.catalog_probe`, then exits. The check confirms a Parquet file exists under `/warehouse/catalog_probe` and queries the table by name from a new Beeline session through Thrift Server. Superset loads its saved Spark SQL connection and runs the same query with PyHive. Both queries must return exactly one row with `marker = 42`. This covers the catalog registration and query in E2-7. The script removes the project's containers, network, volumes, and locally built images on exit.
