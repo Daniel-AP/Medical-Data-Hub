@@ -1,0 +1,16 @@
+slice_name: Last warehouse update
+viz_type: table
+uuid: 882fb2c0-83b9-46a1-83c4-000000000015
+dataset_uuid: 882fb2c0-83b9-46a1-83c4-000000000003
+version: 1.0.0
+params:
+  viz_type: table
+  query_mode: aggregate
+  groupby: []
+  metrics: [latest_completed_at]
+  adhoc_filters: []
+  row_limit: 1000
+query_context: >-
+  {"datasource": {"id": 0, "type": "table"},
+  "queries": [{"columns": [], "metrics": ["latest_completed_at"], "row_limit": 1000}],
+  "result_format": "json", "result_type": "full"}

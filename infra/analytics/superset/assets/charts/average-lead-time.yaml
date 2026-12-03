@@ -1,0 +1,18 @@
+slice_name: Average lead time (hours)
+viz_type: echarts_timeseries_bar
+uuid: 882fb2c0-83b9-46a1-83c4-000000000014
+dataset_uuid: 882fb2c0-83b9-46a1-83c4-000000000002
+version: 1.0.0
+params:
+  viz_type: echarts_timeseries_bar
+  x_axis: service_name
+  groupby: [service_id]
+  show_legend: false
+  y_axis_format: ".2f"
+  metrics: [average_lead_time]
+  adhoc_filters: []
+  row_limit: 1000
+query_context: >-
+  {"datasource": {"id": 0, "type": "table"},
+  "queries": [{"columns": ["service_name","service_id"], "metrics": ["average_lead_time"], "row_limit": 1000}],
+  "result_format": "json", "result_type": "full"}

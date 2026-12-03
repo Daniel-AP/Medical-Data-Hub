@@ -1,0 +1,22 @@
+table_name: warehouse_load_status
+schema: medical_data_hub_olap
+uuid: 882fb2c0-83b9-46a1-83c4-000000000003
+database_uuid: 882fb2c0-83b9-46a1-83c4-000000000001
+version: 1.0.0
+columns:
+  - column_name: clinic_id
+    verbose_name: Clinic ID
+    type: STRING
+    groupby: true
+    filterable: true
+  - column_name: completed_at
+    verbose_name: Completed at (UTC)
+    type: TIMESTAMP
+    groupby: true
+    filterable: true
+    is_dttm: true
+metrics:
+  - metric_name: latest_completed_at
+    verbose_name: Completed at (UTC)
+    expression: >-
+      CAST(MAX(completed_at) AS STRING)

@@ -1,0 +1,47 @@
+dashboard_title: Medical Data Hub OLAP
+slug: medical-data-hub-olap
+uuid: 882fb2c0-83b9-46a1-83c4-000000000021
+published: true
+version: 1.0.0
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID: {"type":"ROOT","id":"ROOT_ID","children":["GRID_ID"]}
+  GRID_ID: {"type":"GRID","id":"GRID_ID","children":["ROW-STATUS","ROW-COUNT","ROW-RATES"],"parents":["ROOT_ID"]}
+  HEADER_ID: {"type":"HEADER","id":"HEADER_ID","meta":{"text":"Medical Data Hub OLAP"}}
+  ROW-STATUS: {"type":"ROW","id":"ROW-STATUS","children":["CHART-STATUS"],"parents":["ROOT_ID","GRID_ID"],"meta":{"background":"BACKGROUND_TRANSPARENT"}}
+  ROW-COUNT: {"type":"ROW","id":"ROW-COUNT","children":["CHART-COUNT"],"parents":["ROOT_ID","GRID_ID"],"meta":{"background":"BACKGROUND_TRANSPARENT"}}
+  ROW-RATES: {"type":"ROW","id":"ROW-RATES","children":["CHART-NO-SHOW","CHART-CANCELLATION","CHART-LEAD"],"parents":["ROOT_ID","GRID_ID"],"meta":{"background":"BACKGROUND_TRANSPARENT"}}
+  CHART-COUNT:
+    type: CHART
+    id: CHART-COUNT
+    children: []
+    parents: [ROOT_ID, GRID_ID, ROW-COUNT]
+    meta: {chartId: 1, uuid: 882fb2c0-83b9-46a1-83c4-000000000011, sliceName: "Appointments by month, service and state", width: 12, height: 36}
+  CHART-NO-SHOW:
+    type: CHART
+    id: CHART-NO-SHOW
+    children: []
+    parents: [ROOT_ID, GRID_ID, ROW-RATES]
+    meta: {chartId: 2, uuid: 882fb2c0-83b9-46a1-83c4-000000000012, sliceName: "No-show rate", width: 4, height: 36}
+  CHART-CANCELLATION:
+    type: CHART
+    id: CHART-CANCELLATION
+    children: []
+    parents: [ROOT_ID, GRID_ID, ROW-RATES]
+    meta: {chartId: 3, uuid: 882fb2c0-83b9-46a1-83c4-000000000013, sliceName: "Cancellation rate", width: 4, height: 36}
+  CHART-LEAD:
+    type: CHART
+    id: CHART-LEAD
+    children: []
+    parents: [ROOT_ID, GRID_ID, ROW-RATES]
+    meta: {chartId: 4, uuid: 882fb2c0-83b9-46a1-83c4-000000000014, sliceName: "Average lead time (hours)", width: 4, height: 36}
+  CHART-STATUS:
+    type: CHART
+    id: CHART-STATUS
+    children: []
+    parents: [ROOT_ID, GRID_ID, ROW-STATUS]
+    meta: {chartId: 5, uuid: 882fb2c0-83b9-46a1-83c4-000000000015, sliceName: "Last warehouse update", width: 12, height: 12}
+metadata:
+  native_filter_configuration:
+    - {"id":"NATIVE_FILTER-CLINIC","name":"Clinic ID","filterType":"filter_select","targets":[{"datasetUuid":"882fb2c0-83b9-46a1-83c4-000000000002","column":{"name":"clinic_id"}}],"controlValues":{"multiSelect":false},"defaultDataMask":{},"scope":{"rootPath":["ROOT_ID"],"excluded":[5]},"cascadeParentIds":[],"type":"NATIVE_FILTER"}
+    - {"id":"NATIVE_FILTER-PERIOD","name":"Scheduled period","filterType":"filter_time","targets":[{}],"controlValues":{},"defaultDataMask":{"extraFormData":{"time_range":"No filter"},"filterState":{"value":"No filter"}},"scope":{"rootPath":["ROOT_ID"],"excluded":[5]},"cascadeParentIds":[],"type":"NATIVE_FILTER"}

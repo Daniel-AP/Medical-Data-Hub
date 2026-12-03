@@ -1,0 +1,7 @@
+database_name: Spark SQL
+sqlalchemy_uri: hive://superset@spark-thrift:10000/default
+expose_in_sqllab: true
+allow_csv_upload: false
+extra: {}
+uuid: 882fb2c0-83b9-46a1-83c4-000000000001
+version: 1.0.0

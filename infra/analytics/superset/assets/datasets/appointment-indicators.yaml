@@ -1,0 +1,70 @@
+table_name: appointment_indicators
+schema: medical_data_hub_olap
+main_dttm_col: scheduled_date
+filter_select_enabled: true
+uuid: 882fb2c0-83b9-46a1-83c4-000000000002
+database_uuid: 882fb2c0-83b9-46a1-83c4-000000000001
+version: 1.0.0
+columns:
+  - column_name: clinic_id
+    verbose_name: Clinic ID
+    type: STRING
+    groupby: true
+    filterable: true
+  - column_name: clinic_name
+    verbose_name: Clinic
+    type: STRING
+    groupby: true
+    filterable: true
+  - column_name: service_id
+    verbose_name: Service ID
+    type: STRING
+    groupby: true
+    filterable: true
+  - column_name: service_name
+    verbose_name: Service
+    type: STRING
+    groupby: true
+    filterable: true
+  - column_name: scheduled_date
+    verbose_name: Scheduled date
+    type: DATE
+    groupby: true
+    filterable: true
+    is_dttm: true
+  - column_name: scheduled_month
+    verbose_name: Scheduled month
+    type: DATE
+    groupby: true
+    filterable: true
+    is_dttm: true
+  - column_name: state
+    verbose_name: State
+    type: STRING
+    groupby: true
+    filterable: true
+  - column_name: lead_time_hours
+    verbose_name: Lead time (hours)
+    type: DECIMAL
+    groupby: true
+    filterable: true
+metrics:
+  - metric_name: appointment_count
+    verbose_name: Appointments
+    expression: >-
+      COUNT(*)
+  - metric_name: no_show_rate
+    verbose_name: No-show rate
+    expression: >-
+      COUNT_IF(state = 'absent') / NULLIF(COUNT_IF(state IN ('attended', 'absent')), 0)
+    d3format: ".1%"
+  - metric_name: cancellation_rate
+    verbose_name: Cancellation rate
+    expression: >-
+      COUNT_IF(state = 'cancelled') / NULLIF(COUNT_IF(state IN ('reserved', 'attended', 'absent', 'cancelled')), 0)
+    d3format: ".1%"
+  - metric_name: average_lead_time
+    verbose_name: Average lead time (hours)
+    expression: >-
+      AVG(CASE WHEN state <> 'rescheduled' THEN lead_time_hours END)
+    d3format: ".2f"

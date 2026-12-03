@@ -16,15 +16,17 @@ export const createCompose = (options: string[], env = process.env) => {
 
 };
 
-export const createTestCompose = (name: string) => {
+export const createTestCompose = (name: string, extraEnv: NodeJS.ProcessEnv = {}) => {
 
 	const project = `mdh-${name}-${randomBytes(6).toString("hex")}`;
 	const password = randomBytes(24).toString("hex");
 	const secret = randomBytes(32).toString("hex");
+	const evaluatorPassword = randomBytes(24).toString("hex");
 	const compose = createCompose(["--project-name", project, "--env-file", ".env.example", "-f", "docker-compose.analytics.yml"], {
 		...process.env, HIVE_METASTORE_DB_PASSWORD: password, SUPERSET_SECRET_KEY: secret,
+		SUPERSET_EVALUATOR_PASSWORD: evaluatorPassword, SUPERSET_CLINIC_ACCOUNTS: "[]", ...extraEnv,
 	});
-	const redact = (text: string) => text.replaceAll(password, "[redacted]").replaceAll(secret, "[redacted]");
+	const redact = (text: string) => text.replaceAll(password, "[redacted]").replaceAll(secret, "[redacted]").replaceAll(evaluatorPassword, "[redacted]");
 
 	return { project, compose, redact };
 

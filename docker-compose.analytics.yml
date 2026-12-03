@@ -87,13 +87,14 @@ services:
         build: ./infra/analytics/superset
         environment:
             SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?Set SUPERSET_SECRET_KEY}
-            SPARK_SQL_URI: hive://superset@spark-thrift:10000/default
+            SUPERSET_EVALUATOR_PASSWORD: ${SUPERSET_EVALUATOR_PASSWORD:-}
+            SUPERSET_CLINIC_ACCOUNTS: ${SUPERSET_CLINIC_ACCOUNTS:-[]}
         command:
             - bash
             - -ec
             - |
                 superset db upgrade
-                superset set-database-uri --database_name "Spark SQL" --uri "$$SPARK_SQL_URI"
+                python /opt/analytics/superset/initialize-superset.py
                 exec /app/docker/entrypoints/run-server.sh
         volumes:
             - superset-data:/app/superset_home
@@ -113,6 +114,8 @@ services:
             HIVE_METASTORE_DB_PASSWORD: ${HIVE_METASTORE_DB_PASSWORD:?Set HIVE_METASTORE_DB_PASSWORD}
             OLAP_READER_URL: ${OLAP_READER_URL:-}
             SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?Set SUPERSET_SECRET_KEY}
+            SUPERSET_EVALUATOR_PASSWORD: ${SUPERSET_EVALUATOR_PASSWORD:-}
+            SUPERSET_CLINIC_ACCOUNTS: ${SUPERSET_CLINIC_ACCOUNTS:-[]}
         volumes:
             - airflow-data:/opt/airflow
             - ./infra/analytics/airflow/dags:/opt/airflow/dags:ro
