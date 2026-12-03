@@ -42,13 +42,22 @@ services:
 
     spark-thrift:
         <<: *spark
+        volumes:
+            - analytics-warehouse:/warehouse
+            - ./infra/analytics/warehouse:/opt/analytics/warehouse:ro
         environment:
             SPARK_NO_DAEMONIZE: "true"
             HIVE_SERVER2_THRIFT_BIND_HOST: "0.0.0.0"
         command:
-            - /opt/spark/sbin/start-thriftserver.sh
-            - --hiveconf
-            - hive.server2.enable.doAs=false
+            - bash
+            - -ec
+            - |
+                status="$$(python3 /opt/analytics/warehouse/publication.py)"
+                if [ "$$status" = publishing ]; then
+                    echo 'A warehouse publication is pending' >&2
+                    exit 1
+                fi
+                exec /opt/spark/sbin/start-thriftserver.sh --hiveconf hive.server2.enable.doAs=false
         healthcheck:
             test: ["CMD", "bash", "-ec", "true >/dev/tcp/127.0.0.1/10000"]
             interval: 5s
@@ -62,6 +71,7 @@ services:
         volumes:
             - analytics-warehouse:/warehouse
             - analytics-raw:/raw:ro
+            - ./infra/analytics/warehouse:/opt/analytics/warehouse:ro
         entrypoint: ["/opt/spark/bin/spark-submit"]
 
     extract-source-batch:
