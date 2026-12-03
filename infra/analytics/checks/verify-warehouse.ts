@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createTestCompose, querySpark } from "../compose.ts";
 import { loadHistoricalBatch } from "../warehouse/load-historical-batch.ts";
 
-const { project, compose } = createTestCompose("warehouse");
+const clinicAccounts = ["1", "8"].map((suffix, index) => ({
+	username: `clinic_${index+1}`,
+	clinicId: `00000000-0000-0000-0000-00000000000${suffix}`,
+	password: randomBytes(24).toString("hex"),
+}));
+const { project, compose } = createTestCompose("warehouse", {
+	SUPERSET_CLINIC_ACCOUNTS: JSON.stringify(clinicAccounts),
+});
 const fixture = fileURLToPath(new URL("./write-warehouse-fixture.py", import.meta.url));
 const factQuery = `
 	SELECT concat_ws('|', CAST(count(*) AS STRING), first(c.clinic_name), first(p.specialty_name),
@@ -24,6 +33,7 @@ const versionsQuery = `
 		CAST(a.scheduled_month AS STRING), a.state, s.service_name)
 	FROM medical_data_hub_olap.fact_appointment a
 	JOIN medical_data_hub_olap.dim_service s ON s.service_id = a.service_id
+	WHERE a.source_appointment_id IN ('00000000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000007')
 	ORDER BY a.source_appointment_id
 `;
 const expectedVersions = "5|2|2026-06-01|cancelled|Updated Service\n7|2|2026-05-01|reserved|Updated Service";
@@ -80,6 +90,7 @@ try {
 	);
 	loadHistoricalBatch(compose);
 	assert.equal(querySpark(compose, factQuery), expectedFact, "Historical fact");
+	assert.equal(querySpark(compose, "SELECT COUNT(*) FROM medical_data_hub_olap.appointment_indicators"), "6", "Indicator view");
 	assert.equal(
 		querySpark(compose, "SELECT rejection_reason FROM parquet.`/warehouse/medical_data_hub_olap/quarantine/1/appointments`"),
 		"Invalid appointment interval", "Quarantined appointment",
@@ -114,9 +125,12 @@ try {
 
 	trigger("monthly-replay", "2026-05");
 	await waitForRun("monthly-replay");
-	assert.equal(readPublication("2026-05").status, "complete", "Monthly replay was published");
+	const replay = readPublication("2026-05");
+	assert.equal(replay.status, "complete", "Monthly replay was published");
 	assert.equal(querySpark(compose, versionsQuery), expectedVersions, "Replayed month");
 	console.log("Historical load, Airflow publication retry, and monthly replay verified");
+	console.log(compose.read(["exec", "-T", "superset", "python", "-"],
+		readFileSync(new URL("./verify-superset.py", import.meta.url), "utf8")));
 
 } finally {
 	compose.run("down", "--volumes", "--rmi", "local");

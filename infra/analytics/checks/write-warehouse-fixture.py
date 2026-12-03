@@ -1,6 +1,6 @@
 import json
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from pyspark.sql import SparkSession
@@ -9,8 +9,10 @@ from pyspark.sql import SparkSession
 spark = SparkSession.builder.appName("warehouse-fixture").getOrCreate()
 fixturePath = Path("/fixtures")
 clinicId = "00000000-0000-0000-0000-000000000001"
+otherClinicId = "00000000-0000-0000-0000-000000000008"
 professionalId = "00000000-0000-0000-0000-000000000002"
 serviceId = "00000000-0000-0000-0000-000000000003"
+rescheduleServiceId = "00000000-0000-0000-0000-000000000009"
 specialtyId = "00000000-0000-0000-0000-000000000004"
 appointmentId = "00000000-0000-0000-0000-000000000005"
 invalidId = "00000000-0000-0000-0000-000000000006"
@@ -25,18 +27,31 @@ stale = (clinicId, unchangedId, professionalId, serviceId, createdAt, startAt, e
 movedStart = datetime(2026, 6, 2, 5, tzinfo=timezone.utc)
 movedEnd = datetime(2026, 6, 2, 5, 30, tzinfo=timezone.utc)
 moved = (clinicId, appointmentId, professionalId, serviceId, createdAt, movedStart, movedEnd, "cancelled", None, 2)
+attended = (clinicId, "00000000-0000-0000-0000-000000000010", professionalId, serviceId, None, startAt, endAt, "attended", None, 1)
+absent = (clinicId, "00000000-0000-0000-0000-000000000011", professionalId, serviceId, startAt-timedelta(hours=8), startAt, endAt, "absent", None, 1)
+rescheduled = (clinicId, "00000000-0000-0000-0000-000000000012", professionalId, rescheduleServiceId, createdAt, startAt, endAt, "rescheduled", None, 2)
+other = (otherClinicId, "00000000-0000-0000-0000-000000000013", professionalId, serviceId, createdAt, startAt, endAt, "attended", None, 1)
+
+services = [
+	(clinicId, serviceId, specialtyId, "Test Service", 30),
+	(clinicId, rescheduleServiceId, specialtyId, "Reschedule Service", 30),
+	(otherClinicId, serviceId, specialtyId, "Other Service", 30),
+]
 
 tables = {
 	"appointments": (
-		[appointment, appointment, invalid, unchanged],
+		[appointment, appointment, invalid, unchanged, attended, absent, rescheduled, other],
 		"clinic_id STRING, appointment_id STRING, professional_id STRING, service_id STRING, "
 		"created_at TIMESTAMP, start_at TIMESTAMP, end_at TIMESTAMP, state STRING, "
 		"previous_appointment_id STRING, version BIGINT",
 	),
-	"clinics": ([(clinicId, "Test Clinic", "America/Costa_Rica")], "clinic_id STRING, name STRING, time_zone STRING"),
-	"professionals": ([(clinicId, professionalId, specialtyId)], "clinic_id STRING, professional_id STRING, specialty_id STRING"),
-	"services": ([(clinicId, serviceId, specialtyId, "Test Service", 30)], "clinic_id STRING, service_id STRING, specialty_id STRING, name STRING, duration_minutes INT"),
-	"specialties": ([(clinicId, specialtyId, "Test Specialty")], "clinic_id STRING, specialty_id STRING, name STRING"),
+	"clinics": ([(clinicId, "Test Clinic", "America/Costa_Rica"), (otherClinicId, "Other Clinic", "America/Costa_Rica")],
+		"clinic_id STRING, name STRING, time_zone STRING"),
+	"professionals": ([(clinicId, professionalId, specialtyId), (otherClinicId, professionalId, specialtyId)],
+		"clinic_id STRING, professional_id STRING, specialty_id STRING"),
+	"services": (services, "clinic_id STRING, service_id STRING, specialty_id STRING, name STRING, duration_minutes INT"),
+	"specialties": ([(clinicId, specialtyId, "Test Specialty"), (otherClinicId, specialtyId, "Test Specialty")],
+		"clinic_id STRING, specialty_id STRING, name STRING"),
 }
 
 def writeBatch(batchId, sourceTables):
@@ -65,7 +80,7 @@ try:
 	writeBatch(1, tables)
 	writeBatch(2, tables | {
 		"appointments": ([moved, stale], tables["appointments"][1]),
-		"services": ([(clinicId, serviceId, specialtyId, "Updated Service", 30)], tables["services"][1]),
+		"services": ([(clinicId, serviceId, specialtyId, "Updated Service", 30), *services[1:]], tables["services"][1]),
 	})
 
 finally:
