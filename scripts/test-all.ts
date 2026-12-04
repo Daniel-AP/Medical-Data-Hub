@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import { Client } from "pg";
 import { getTestComposeArguments, getTestComposeEnvironment, usePublishedAddress } from "./test-compose.ts";
-import { signInTestAdministrator, signInTestUser } from "./test-keycloak.ts";
+import { signInTestUser } from "./test-keycloak.ts";
 
 type ComposeService = { environment: Record<string, string> };
 type ComposeConfig = { services: Record<string, ComposeService> };
@@ -131,7 +131,7 @@ const runComposeTests = async () => {
 	try {
 
 		console.log(`Starting Compose project ${project}`);
-		await run("docker", [...composeArguments, "up", "--build", "--wait", "--wait-timeout", "180"], composeEnv, signal);
+		await run("docker", [...composeArguments, "up", "--build", "--wait", "--wait-timeout", "480"], composeEnv, signal);
 		const [apiAddress, postgresAddress, redisAddress] = await Promise.all([
 			readCompose("port", "api", apiConfig.PORT),
 			readCompose("port", "postgres", "5432"),
@@ -148,16 +148,14 @@ const runComposeTests = async () => {
 
 		const readerUrl = await configureTestOlapReader(setupUrl);
 		const httpEnv = await getHttpEnvironment(issuer, "http://"+apiAddress, setupUrl, "redis://"+redisAddress);
-		const adminToken = await signInTestAdministrator(
-			keycloakUrl, keycloakConfig.KC_BOOTSTRAP_ADMIN_USERNAME, keycloakConfig.KC_BOOTSTRAP_ADMIN_PASSWORD, signal,
-		);
 		console.log("Running API integration tests");
 		await runVitest({
 			...databaseEnv,
 			...httpEnv,
 			APPOINTMENT_TEST_OLAP_READER_URL: readerUrl,
 			CLINIC_TEST_KEYCLOAK_URL: keycloakUrl,
-			CLINIC_TEST_KEYCLOAK_ADMIN_TOKEN: adminToken,
+			CLINIC_TEST_KEYCLOAK_ADMIN_USERNAME: keycloakConfig.KC_BOOTSTRAP_ADMIN_USERNAME,
+			CLINIC_TEST_KEYCLOAK_ADMIN_PASSWORD: keycloakConfig.KC_BOOTSTRAP_ADMIN_PASSWORD,
 			KEYCLOAK_CLIENT_ID: apiConfig.KEYCLOAK_CLIENT_ID,
 			KEYCLOAK_CLIENT_SECRET: apiConfig.KEYCLOAK_CLIENT_SECRET,
 		}, "vitest-http.config.ts");

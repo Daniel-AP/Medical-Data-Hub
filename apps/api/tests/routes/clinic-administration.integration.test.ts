@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { decodeJwt } from "jose";
 import { Pool } from "pg";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { signInTestAdministrator } from "../../../../scripts/test-keycloak.ts";
 import { app, router } from "../../src/app.js";
 import { createAccessTokenVerifier } from "../../src/clients/keycloak-tokens.js";
 import { UserRole } from "../../src/generated/prisma/enums.js";
@@ -28,13 +29,15 @@ const clinicAdministratorToken = process.env.USER_TEST_CLINIC_ADMIN_TOKEN;
 const receptionToken = process.env.CLINIC_TEST_RECEPTION_TOKEN;
 const healthcareProfessionalToken = process.env.USER_TEST_PROFESSIONAL_TOKEN;
 const keycloakUrl = process.env.CLINIC_TEST_KEYCLOAK_URL;
-const keycloakAdministratorToken = process.env.CLINIC_TEST_KEYCLOAK_ADMIN_TOKEN;
+const keycloakAdministratorUsername = process.env.CLINIC_TEST_KEYCLOAK_ADMIN_USERNAME;
+const keycloakAdministratorPassword = process.env.CLINIC_TEST_KEYCLOAK_ADMIN_PASSWORD;
 const setupUrl = process.env.CLINIC_TEST_DATABASE_SETUP_URL;
 const clientId = process.env.KEYCLOAK_CLIENT_ID;
 const clientSecret = process.env.KEYCLOAK_CLIENT_SECRET;
 const hasTokens = platformAdministratorToken && clinicAdministratorToken && receptionToken &&
-	healthcareProfessionalToken && keycloakAdministratorToken;
-if(!apiUrl || !hasTokens || !keycloakUrl || !setupUrl || !clientId || !clientSecret || !process.env.DATABASE_URL) {
+	healthcareProfessionalToken;
+const hasKeycloakSettings = keycloakUrl && keycloakAdministratorUsername && keycloakAdministratorPassword && clientId && clientSecret;
+if(!apiUrl || !hasTokens || !hasKeycloakSettings || !setupUrl || !process.env.DATABASE_URL) {
 	throw new Error("Set CLINIC_TEST_*, USER_TEST_* role tokens, KEYCLOAK_CLIENT_ID, KEYCLOAK_CLIENT_SECRET, and DATABASE_URL");
 }
 
@@ -43,6 +46,7 @@ const adminUrl = new URL("/admin/realms/medical-data-hub/", keycloakUrl);
 const clinicAdministratorIdentityId = decodeJwt(clinicAdministratorToken).sub;
 const professionalIdentityId = decodeJwt(healthcareProfessionalToken).sub!;
 const timeZone = "America/Costa_Rica";
+let keycloakAdministratorToken: string;
 let faultServer: Server;
 let faultUrl: string;
 let roleFault: "partial" | "unconfirmed" | undefined;
@@ -207,6 +211,9 @@ beforeAll(async () => {
 	faultServer = app.listen(0, "127.0.0.1");
 	await once(faultServer, "listening");
 	faultUrl = `http://127.0.0.1:${(faultServer.address() as AddressInfo).port}`;
+	keycloakAdministratorToken = await signInTestAdministrator(
+		keycloakUrl, keycloakAdministratorUsername, keycloakAdministratorPassword, AbortSignal.timeout(15_000),
+	);
 
 });
 
