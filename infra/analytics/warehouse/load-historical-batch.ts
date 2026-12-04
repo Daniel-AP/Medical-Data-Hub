@@ -5,5 +5,5 @@ export const loadHistoricalBatch = (compose: ReturnType<typeof createCompose>) =
 
 if(import.meta.main) {
 	const options = process.argv.slice(2);
-	loadHistoricalBatch(createCompose(options.length ? options : ["-f", "docker-compose.yml", "-f", "docker-compose.analytics.yml"]));
+	loadHistoricalBatch(createCompose(options));
 }

@@ -146,14 +146,17 @@ export const extractSourceBatch = async (readerUrl: string, root: string) => {
 
 if(import.meta.main) {
 
-	const { OLAP_READER_URL, RAW_BATCH_DIRECTORY } = process.env;
-	if(!OLAP_READER_URL || !RAW_BATCH_DIRECTORY) {
-		console.error("Set OLAP_READER_URL and RAW_BATCH_DIRECTORY");
+	const { OLAP_READER_URL, OLAP_READER_PASSWORD, POSTGRES_DB, RAW_BATCH_DIRECTORY } = process.env;
+	const readerUrl = OLAP_READER_URL || (OLAP_READER_PASSWORD && POSTGRES_DB
+		? `postgresql://medical_data_hub_olap_reader:${encodeURIComponent(OLAP_READER_PASSWORD)}@postgres:5432/${encodeURIComponent(POSTGRES_DB)}`
+		: "");
+	if(!readerUrl || !RAW_BATCH_DIRECTORY) {
+		console.error("Set OLAP_READER_URL or OLAP_READER_PASSWORD and POSTGRES_DB, and set RAW_BATCH_DIRECTORY");
 		process.exitCode = 1;
 	} else {
 
 		try {
-			const { batchId } = await extractSourceBatch(OLAP_READER_URL, RAW_BATCH_DIRECTORY);
+			const { batchId } = await extractSourceBatch(readerUrl, RAW_BATCH_DIRECTORY);
 			console.log(`Source batch ${batchId} is ready`);
 		} catch {
 			console.error("Source batch extraction failed");

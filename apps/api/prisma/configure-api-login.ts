@@ -13,25 +13,39 @@ try {
 		throw new Error("API_DATABASE_URL must contain the API login and its password");
 	}
 
+	const logins = [["medical_data_hub_api", decodeURIComponent(password)]];
+	const readerPassword = process.env.OLAP_READER_PASSWORD;
+	if(readerPassword) {
+		logins.push(["medical_data_hub_olap_reader", readerPassword]);
+	}
+
 	await prisma.$transaction(async (tx) => {
 
-		await tx.$executeRaw`SELECT set_config('app.api_login_password', ${decodeURIComponent(password)}, true)`;
-		await tx.$executeRaw`
-            DO $setup$
-            BEGIN
-                EXECUTE format(
-                    'ALTER ROLE medical_data_hub_api PASSWORD %L',
-                    current_setting('app.api_login_password')
-                );
-            END
-            $setup$;
-        `;
+		for(const [login, loginPassword] of logins) {
+
+			await tx.$executeRaw`
+				SELECT set_config('app.database_login', ${login}, true),
+					set_config('app.database_login_password', ${loginPassword}, true)
+			`;
+			await tx.$executeRaw`
+				DO $setup$
+				BEGIN
+					EXECUTE format(
+						'ALTER ROLE %I PASSWORD %L',
+						current_setting('app.database_login'),
+						current_setting('app.database_login_password')
+					);
+				END
+				$setup$;
+			`;
+
+		}
 
 	});
-	console.log("API database login configured.");
+	console.log("Database logins configured.");
 
 } catch {
-	console.error("API database login configuration failed.");
+	console.error("Database login configuration failed.");
 	process.exitCode = 1;
 } finally {
 	await prisma.$disconnect();

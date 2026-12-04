@@ -79,6 +79,8 @@ services:
         profiles: ["jobs"]
         environment:
             OLAP_READER_URL: ${OLAP_READER_URL:-}
+            OLAP_READER_PASSWORD: ${OLAP_READER_PASSWORD:-}
+            POSTGRES_DB: ${POSTGRES_DB:-medical_data_hub}
             RAW_BATCH_DIRECTORY: /raw
         volumes:
             - analytics-raw:/raw
@@ -98,6 +100,11 @@ services:
                 exec /app/docker/entrypoints/run-server.sh
         volumes:
             - superset-data:/app/superset_home
+        ports:
+            - "127.0.0.1:${SUPERSET_PORT:-8088}:8088"
+        healthcheck:
+            test: ["CMD-SHELL", "/app/docker/docker-healthcheck.sh"]
+            start_period: 120s
         depends_on:
             spark-thrift:
                 condition: service_healthy
@@ -108,11 +115,13 @@ services:
         environment:
             AIRFLOW__CORE__LOAD_EXAMPLES: "false"
             AIRFLOW__CORE__PARALLELISM: "2"
-            AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: ""
             COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
             COMPOSE_IGNORE_ORPHANS: "true"
             HIVE_METASTORE_DB_PASSWORD: ${HIVE_METASTORE_DB_PASSWORD:?Set HIVE_METASTORE_DB_PASSWORD}
             OLAP_READER_URL: ${OLAP_READER_URL:-}
+            OLAP_READER_PASSWORD: ${OLAP_READER_PASSWORD:-}
+            POSTGRES_DB: ${POSTGRES_DB:-medical_data_hub}
+            SUPERSET_PORT: ${SUPERSET_PORT:-8088}
             SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:?Set SUPERSET_SECRET_KEY}
             SUPERSET_EVALUATOR_PASSWORD: ${SUPERSET_EVALUATOR_PASSWORD:-}
             SUPERSET_CLINIC_ACCOUNTS: ${SUPERSET_CLINIC_ACCOUNTS:-[]}
@@ -121,6 +130,8 @@ services:
             - ./infra/analytics/airflow/dags:/opt/airflow/dags:ro
             - ./docker-compose.analytics.yml:/opt/medical-data-hub/docker-compose.analytics.yml:ro
             - /var/run/docker.sock:/var/run/docker.sock
+        ports:
+            - "127.0.0.1:${AIRFLOW_PORT:-8081}:8080"
         healthcheck:
             test: ["CMD", "airflow", "jobs", "check", "--job-type", "SchedulerJob", "--local"]
             interval: 10s

@@ -6,7 +6,7 @@ const cwd = fileURLToPath(new URL("../../", import.meta.url));
 
 export const createCompose = (options: string[], env = process.env) => {
 
-	const args = ["compose", ...options, "--profile", "jobs"];
+	const args = ["compose", ...options];
 	const run = (...command: string[]) => execFileSync("docker", [...args, ...command], { cwd, env, stdio: "inherit" });
 	const read = (command: string[], input?: string) => execFileSync("docker", [...args, ...command], {
 		cwd, env, input, encoding: "utf8", stdio: ["pipe", "pipe", "inherit"],
@@ -22,9 +22,10 @@ export const createTestCompose = (name: string, extraEnv: NodeJS.ProcessEnv = {}
 	const password = randomBytes(24).toString("hex");
 	const secret = randomBytes(32).toString("hex");
 	const evaluatorPassword = randomBytes(24).toString("hex");
-	const compose = createCompose(["--project-name", project, "--env-file", ".env.example", "-f", "docker-compose.analytics.yml"], {
+	const compose = createCompose(["--project-name", project, "--env-file", ".env.example", "-f", "docker-compose.analytics.yml", "--profile", "jobs"], {
 		...process.env, HIVE_METASTORE_DB_PASSWORD: password, SUPERSET_SECRET_KEY: secret,
 		SUPERSET_EVALUATOR_PASSWORD: evaluatorPassword, SUPERSET_CLINIC_ACCOUNTS: "[]", ...extraEnv,
+		AIRFLOW_PORT: "0", SUPERSET_PORT: "0",
 	});
 	const redact = (text: string) => text.replaceAll(password, "[redacted]").replaceAll(secret, "[redacted]").replaceAll(evaluatorPassword, "[redacted]");
 

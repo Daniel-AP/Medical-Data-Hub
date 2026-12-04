@@ -4,7 +4,6 @@ type Mode = "historical" | "incremental";
 type BatchPlan = { batch_id: number | string; mode: Mode; status: string };
 
 const jobPath = "/opt/analytics/warehouse";
-const composeFiles = ["-f", "docker-compose.yml", "-f", "docker-compose.analytics.yml"];
 
 export const loadBatch = (compose: ReturnType<typeof createCompose>, mode: Mode, month?: string) => {
 
@@ -57,6 +56,6 @@ if(import.meta.main) {
 		options.splice(0, 2);
 	}
 
-	loadBatch(createCompose(options.length ? options : composeFiles), mode, month);
+	loadBatch(createCompose(options), mode, month);
 
 }

@@ -23,7 +23,11 @@ const numberedUsername = (username: string, number: number) => {
 	return number === 1 ? username : `${username}-${number}`;
 };
 
-const clinicNames = ["Clínica Central", "Clínica Norte", "Clínica Sur"];
+const clinics = [
+	{ clinicId: "00000000-0000-0000-0000-000000000001", name: "Clínica Central" },
+	{ clinicId: "00000000-0000-0000-0000-000000000002", name: "Clínica Norte" },
+	{ clinicId: "00000000-0000-0000-0000-000000000003", name: "Clínica Sur" },
+];
 const patientNames = ["Ana Solano", "Luis Mora", "Sofía Vega", "Diego Rojas", "Carla Ruiz", "Pablo León"];
 const scheduleIntervals = [
 	{ startMinute: 480, endMinute: 720 },
@@ -60,9 +64,9 @@ try {
 
 		await createUser("platform-administrator", UserRole.platformAdministrator, null);
 
-		for(const [clinicIndex, name] of clinicNames.entries()) {
+		for(const [clinicIndex, clinic] of clinics.entries()) {
 
-			const { clinicId } = await tx.clinic.create({ data: { name, timeZone: "America/Costa_Rica" } });
+			const { clinicId } = await tx.clinic.create({ data: { ...clinic, timeZone: "America/Costa_Rica" } });
 			await tx.clinicAvailabilityVersion.create({ data: { clinicId } });
 			await createUser(
 				numberedUsername("clinic-administrator", clinicIndex+1),
