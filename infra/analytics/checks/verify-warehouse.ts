@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { createTestCompose, querySpark } from "../compose.ts";
 import { loadHistoricalBatch } from "../warehouse/load-historical-batch.ts";
+import { createAirflow, dagId, waitFor } from "./airflow-runs.ts";
 
 const clinicAccounts = ["1", "8"].map((suffix, index) => ({
 	username: `clinic_${index+1}`,
@@ -14,7 +14,7 @@ const clinicAccounts = ["1", "8"].map((suffix, index) => ({
 const { project, compose } = createTestCompose("warehouse", {
 	SUPERSET_CLINIC_ACCOUNTS: JSON.stringify(clinicAccounts),
 });
-const fixture = fileURLToPath(new URL("./write-warehouse-fixture.py", import.meta.url));
+const checksPath = fileURLToPath(new URL(".", import.meta.url));
 const factQuery = `
 	SELECT concat_ws('|', CAST(count(*) AS STRING), first(c.clinic_name), first(p.specialty_name),
 		first(s.service_name), CAST(first(dc.calendar_date) AS STRING), CAST(first(ds.calendar_date) AS STRING),
@@ -46,92 +46,87 @@ const readPublication = (id: string) => {
 	return JSON.parse(runPython(`from pathlib import Path; print(Path(${JSON.stringify(path)}).read_text())`));
 
 };
-const dagId = "medical_data_hub_olap";
-const airflow = (...args: string[]) => compose.read(["exec", "-T", "-e", "AIRFLOW__LOGGING__LOGGING_LEVEL=ERROR", "airflow", "airflow", ...args]);
-const waitFor = async (check: () => boolean, label: string) => {
+const { cli: airflow, trigger, waitForRun } = createAirflow(compose);
 
-	const deadline = Date.now()+480_000;
-	while(Date.now() < deadline) {
-		if(check()) { return; }
-		await setTimeout(5_000);
+const verifySyntheticWarehouse = async () => {
+
+	try {
+
+		compose.run("up", "-d", "--build", "--wait", "airflow");
+		const dags = JSON.parse(airflow("dags", "list", "--local", "-o", "json")) as { dag_id: string }[];
+		assert.ok(dags.some(dag => dag.dag_id === dagId), "Airflow discovers the warehouse DAG");
+		await waitFor(() => {
+			const registered = JSON.parse(airflow("dags", "list", "-o", "json")) as { dag_id: string; is_paused: string }[];
+
+			return registered.some(dag => dag.dag_id === dagId && dag.is_paused === "True");
+		}, "paused warehouse DAG");
+
+		compose.run("build", "spark-job", "spark-thrift", "hive-metastore", "superset");
+		compose.run(
+			"run", "--rm", "-T", "--volume", `${project}_analytics-raw:/fixtures`,
+			"--volume", `${checksPath}:/opt/analytics/checks:ro`,
+			"spark-job", "/opt/analytics/checks/write-warehouse-fixture.py",
+		);
+		loadHistoricalBatch(compose);
+		assert.equal(querySpark(compose, factQuery), expectedFact, "Historical fact");
+		assert.equal(querySpark(compose, "SELECT COUNT(*) FROM medical_data_hub_olap.appointment_indicators"), "8", "Indicator view");
+		assert.equal(
+			querySpark(compose, "SELECT rejection_reason FROM parquet.`/warehouse/medical_data_hub_olap/quarantine/1/appointments`"),
+			"Invalid appointment interval", "Quarantined appointment",
+		);
+
+		loadHistoricalBatch(compose);
+		assert.equal(querySpark(compose, factQuery), expectedFact, "Repeated historical load");
+
+		runPython(`from pathlib import Path; Path(${JSON.stringify(target)}).touch(exist_ok=False)`);
+		airflow("dags", "unpause", dagId);
+		trigger("incremental", null);
+		await waitFor(() => {
+
+			const state = airflow("tasks", "state", dagId, "publish_batch", "incremental");
+			assert.notEqual(state, "failed", "Airflow publish task exhausted its retry");
+			assert.notEqual(state, "upstream_failed", "Airflow publish task was blocked");
+
+			return state === "up_for_retry";
+
+		}, "Airflow publication retry");
+		const interrupted = readPublication("2");
+		assert.equal(interrupted.status, "publishing");
+		assert.deepEqual(interrupted.partitions, { "2026-05-01": "complete", "2026-06-01": "pending" });
+		assert.deepEqual(interrupted.appointment_counts, { read_count: 2, valid_count: 2, rejected_count: 0, applied_count: 1 });
+		assert.throws(() => compose.run("up", "-d", "--wait", "--wait-timeout", "10", "spark-thrift"));
+		assert.match(compose.read(["logs", "--no-color", "spark-thrift"]), /A warehouse publication is pending/);
+		assert.throws(() => querySpark(compose, versionsQuery));
+
+		runPython(`from pathlib import Path; Path(${JSON.stringify(target)}).unlink()`);
+		await waitForRun("incremental");
+		assert.equal(querySpark(compose, versionsQuery), expectedVersions, "Recovered incremental facts");
+
+		trigger("monthly-replay", "2026-05");
+		await waitForRun("monthly-replay");
+		const replay = readPublication("2026-05");
+		assert.equal(replay.status, "complete", "Monthly replay was published");
+		assert.equal(querySpark(compose, versionsQuery), expectedVersions, "Replayed month");
+		console.log("Historical load, Airflow publication retry, and monthly replay verified");
+		console.log(compose.read(["exec", "-T", "superset", "python", "-"],
+			readFileSync(new URL("./verify-superset.py", import.meta.url), "utf8")));
+
+	} finally {
+		compose.run("down", "--volumes", "--rmi", "local");
 	}
-	assert.fail(`Timed out waiting for ${label}`);
 
 };
-const trigger = (runId: string, scheduledMonth: string | null) => airflow(
-	"dags", "trigger", dagId, "-r", runId, "-c", JSON.stringify({ scheduled_month: scheduledMonth }),
-);
-const waitForRun = (runId: string) => waitFor(() => {
 
-	const runs = JSON.parse(airflow("dags", "list-runs", dagId, "-o", "json")) as { run_id: string; state: string }[];
-	const state = runs.find(run => run.run_id === runId)?.state;
-	assert.notEqual(state, "failed", `Airflow run ${runId} failed`);
+if(process.argv[2] === "--api") {
 
-	return state === "success";
+	const { verifyApiWarehouse } = await import("./verify-api-warehouse.ts");
+	await verifyApiWarehouse();
 
-}, runId);
+} else if(process.argv[2] === "--source") {
 
-try {
+	const { verifySource } = await import("./verify-source.ts");
+	await verifySource();
 
-	compose.run("up", "-d", "--build", "--wait", "airflow");
-	const dags = JSON.parse(airflow("dags", "list", "--local", "-o", "json")) as { dag_id: string }[];
-	assert.ok(dags.some(dag => dag.dag_id === dagId), "Airflow discovers the warehouse DAG");
-	await waitFor(() => {
-		const registered = JSON.parse(airflow("dags", "list", "-o", "json")) as { dag_id: string; is_paused: string }[];
-
-		return registered.some(dag => dag.dag_id === dagId && dag.is_paused === "True");
-	}, "paused warehouse DAG");
-
-	compose.run("build", "spark-job", "spark-thrift", "hive-metastore", "superset");
-	compose.run(
-		"run", "--rm", "-T", "--volume", `${project}_analytics-raw:/fixtures`,
-		"--volume", `${fixture}:/opt/analytics/write-warehouse-fixture.py:ro`,
-		"spark-job", "/opt/analytics/write-warehouse-fixture.py",
-	);
-	loadHistoricalBatch(compose);
-	assert.equal(querySpark(compose, factQuery), expectedFact, "Historical fact");
-	assert.equal(querySpark(compose, "SELECT COUNT(*) FROM medical_data_hub_olap.appointment_indicators"), "6", "Indicator view");
-	assert.equal(
-		querySpark(compose, "SELECT rejection_reason FROM parquet.`/warehouse/medical_data_hub_olap/quarantine/1/appointments`"),
-		"Invalid appointment interval", "Quarantined appointment",
-	);
-
-	loadHistoricalBatch(compose);
-	assert.equal(querySpark(compose, factQuery), expectedFact, "Repeated historical load");
-
-	runPython(`from pathlib import Path; Path(${JSON.stringify(target)}).touch()`);
-	airflow("dags", "unpause", dagId);
-	trigger("incremental", null);
-	await waitFor(() => {
-
-		const state = airflow("tasks", "state", dagId, "publish_batch", "incremental");
-		assert.notEqual(state, "failed", "Airflow publish task exhausted its retry");
-		assert.notEqual(state, "upstream_failed", "Airflow publish task was blocked");
-
-		return state === "up_for_retry";
-
-	}, "Airflow publication retry");
-	const interrupted = readPublication("2");
-	assert.equal(interrupted.status, "publishing");
-	assert.deepEqual(interrupted.partitions, { "2026-05-01": "complete", "2026-06-01": "pending" });
-	assert.deepEqual(interrupted.appointment_counts, { read_count: 2, valid_count: 2, rejected_count: 0, applied_count: 1 });
-	assert.throws(() => compose.run("up", "-d", "--wait", "--wait-timeout", "10", "spark-thrift"));
-	assert.match(compose.read(["logs", "--no-color", "spark-thrift"]), /A warehouse publication is pending/);
-	assert.throws(() => querySpark(compose, versionsQuery));
-
-	runPython(`from pathlib import Path; Path(${JSON.stringify(target)}).unlink()`);
-	await waitForRun("incremental");
-	assert.equal(querySpark(compose, versionsQuery), expectedVersions, "Recovered incremental facts");
-
-	trigger("monthly-replay", "2026-05");
-	await waitForRun("monthly-replay");
-	const replay = readPublication("2026-05");
-	assert.equal(replay.status, "complete", "Monthly replay was published");
-	assert.equal(querySpark(compose, versionsQuery), expectedVersions, "Replayed month");
-	console.log("Historical load, Airflow publication retry, and monthly replay verified");
-	console.log(compose.read(["exec", "-T", "superset", "python", "-"],
-		readFileSync(new URL("./verify-superset.py", import.meta.url), "utf8")));
-
-} finally {
-	compose.run("down", "--volumes", "--rmi", "local");
+} else {
+	await verifySyntheticWarehouse();
 }

@@ -108,6 +108,7 @@ with create_app().app_context():
 			("2026-05", "Updated Service", "attended", 1),
 			("2026-05", "Updated Service", "absent", 1),
 			("2026-05", "Updated Service", "reserved", 1),
+			("2026-05", "Updated Service", "rescheduled", 1),
 			("2026-05", "Reschedule Service", "rescheduled", 1),
 			("2026-06", "Updated Service", "cancelled", 1),
 		}
