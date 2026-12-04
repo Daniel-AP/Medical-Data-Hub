@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createTestCompose, querySpark } from "../compose.ts";
 import { loadHistoricalBatch } from "../warehouse/load-historical-batch.ts";
@@ -120,7 +121,7 @@ const verifySyntheticWarehouse = async () => {
 if(process.argv[2] === "--api") {
 
 	const { verifyApiWarehouse } = await import("./verify-api-warehouse.ts");
-	await verifyApiWarehouse();
+	await test("API to warehouse", verifyApiWarehouse);
 
 } else if(process.argv[2] === "--source") {
 

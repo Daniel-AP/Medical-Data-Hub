@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { TestContext } from "node:test";
 import { decodeJwt } from "jose";
 import { getTestComposeEnvironment } from "../../../scripts/test-compose.ts";
 import { signInTestUser } from "../../../scripts/test-keycloak.ts";
@@ -37,7 +38,7 @@ const bookingTimes = () => {
 
 };
 
-export const verifyApiWarehouse = async () => {
+export const verifyApiWarehouse = async (context: TestContext) => {
 
 	const { env, issuer } = await getTestComposeEnvironment();
 	const project = `mdh-api-warehouse-${randomUUID()}`;
@@ -139,22 +140,27 @@ export const verifyApiWarehouse = async () => {
 		airflow.trigger("api-change");
 		await airflow.waitForRun("api-change");
 
-		const finalFacts = [
-			`${cancelled.appointmentId}|cancelled|2|`,
+		const cancelledFact = `${cancelled.appointmentId}|cancelled|2|`;
+		const rescheduledFacts = [
 			`${original.appointmentId}|rescheduled|2|`,
 			`${replacement.appointmentId}|reserved|1|${original.appointmentId}`,
 		].sort();
+		await context.test("API booking and cancellation reached the warehouse", () => {
+			assert.deepEqual(facts(cancelled.appointmentId), [cancelledFact]);
+		});
+		await context.test("API rescheduling preserved both linked warehouse facts", () => {
+			assert.deepEqual(facts(original.appointmentId, replacement.appointmentId), rescheduledFacts);
+		});
+
 		const after = { reserved: before.reserved+1, cancelled: before.cancelled+1, rescheduled: before.rescheduled+1 };
-		assert.deepEqual(facts(cancelled.appointmentId, original.appointmentId, replacement.appointmentId), finalFacts);
 		assert.deepEqual(await chartCounts(await getEvaluatorToken()), after);
-		console.log("API booking and cancellation reached the warehouse");
-		console.log("API rescheduling preserved both linked warehouse facts");
 
 		compose.run("stop", "superset", "spark-thrift", "hive-metastore");
 		compose.run("up", "--wait", "--wait-timeout", "300", "superset");
 		const freshSession = await getEvaluatorToken();
 		await request(dashboardPath(), 200, freshSession);
-		assert.deepEqual(facts(cancelled.appointmentId, original.appointmentId, replacement.appointmentId), finalFacts);
+		assert.deepEqual(facts(cancelled.appointmentId, original.appointmentId, replacement.appointmentId),
+			[cancelledFact, ...rescheduledFacts].sort());
 		assert.deepEqual(await chartCounts(freshSession), after);
 		console.log("Hive, Spark and Superset retained the facts and dashboard after restart");
 
