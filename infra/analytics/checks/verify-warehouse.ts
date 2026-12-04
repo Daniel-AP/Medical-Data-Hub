@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,17 @@ const factQuery = `
 	WHERE a.source_appointment_id = '00000000-0000-0000-0000-000000000005'
 `;
 const expectedFact = "1|Test Clinic|Test Specialty|Test Service|2026-04-30|2026-05-01|2026-05-01|attended";
+const clinicKey = createHash("sha256").update(clinicAccounts[0].clinicId).digest("hex");
+const indicatorsQuery = readFileSync(new URL("../warehouse/appointment-indicators.sql", import.meta.url), "utf8")
+	.replaceAll(":clinic_id", `'${clinicKey}'`)
+	.replaceAll(":start_date", "DATE '2026-05-01'")
+	.replaceAll(":end_date", "DATE '2026-07-31'")
+	.trimEnd().replace(/;$/, "");
+const repeatQuery = `
+	SELECT to_json(struct(*)) FROM medical_data_hub_olap.fact_appointment
+	ORDER BY clinic_id, source_appointment_id;
+	${indicatorsQuery}
+`;
 const versionsQuery = `
 	SELECT concat_ws('|', right(a.source_appointment_id, 1), CAST(a.version AS STRING),
 		CAST(a.scheduled_month AS STRING), a.state, s.service_name)
@@ -47,7 +58,41 @@ const readPublication = (id: string) => {
 	return JSON.parse(runPython(`from pathlib import Path; print(Path(${JSON.stringify(path)}).read_text())`));
 
 };
-const { cli: airflow, trigger, waitForRun } = createAirflow(compose);
+const { cli: airflow, trigger, listRuns, waitForRun } = createAirflow(compose);
+
+const startScheduledRun = async () => {
+
+	const due = compose.read(["exec", "-T", "-e", "AIRFLOW__LOGGING__LOGGING_LEVEL=ERROR", "airflow", "python", "-"], `
+from airflow.models.dag import DagModel
+from airflow.utils.session import create_session
+from pendulum import instance
+
+with create_session() as session:
+	dag = session.get(DagModel, ${JSON.stringify(dagId)})
+	nextRun = instance(dag.next_dagrun_create_after).in_timezone("America/Costa_Rica")
+	assert (nextRun.hour, nextRun.minute) == (3, 0), nextRun
+	# Make the last daily slot due in the disposable Airflow database
+	due = nextRun.subtract(days=1).in_timezone("UTC")
+	dag.next_dagrun = due
+	dag.next_dagrun_create_after = due
+	dag.next_dagrun_data_interval_start = due
+	dag.next_dagrun_data_interval_end = due
+	dag.is_paused = False
+	print(due.isoformat())
+`);
+	const dueAt = Date.parse(due);
+	let runId: string | undefined;
+	await waitFor(() => {
+		const run = listRuns().find(entry => entry.run_id.startsWith("scheduled__") && Date.parse(entry.run_after) === dueAt);
+		runId = run?.run_id;
+		return runId !== undefined;
+	}, "scheduled warehouse run");
+
+	assert.ok(runId);
+
+	return runId;
+
+};
 
 const verifySyntheticWarehouse = async () => {
 
@@ -76,15 +121,16 @@ const verifySyntheticWarehouse = async () => {
 			"Invalid appointment interval", "Quarantined appointment",
 		);
 
+		const before = querySpark(compose, repeatQuery);
 		loadHistoricalBatch(compose);
-		assert.equal(querySpark(compose, factQuery), expectedFact, "Repeated historical load");
+		assert.equal(querySpark(compose, repeatQuery), before, "Facts and four indicators after repeating batch 1");
+		console.log("Batch 1 repeat preserved the facts and all four indicators");
 
 		runPython(`from pathlib import Path; Path(${JSON.stringify(target)}).touch(exist_ok=False)`);
-		airflow("dags", "unpause", dagId);
-		trigger("incremental", null);
+		const scheduledRun = await startScheduledRun();
 		await waitFor(() => {
 
-			const state = airflow("tasks", "state", dagId, "publish_batch", "incremental");
+			const state = airflow("tasks", "state", dagId, "publish_batch", scheduledRun);
 			assert.notEqual(state, "failed", "Airflow publish task exhausted its retry");
 			assert.notEqual(state, "upstream_failed", "Airflow publish task was blocked");
 
@@ -100,8 +146,9 @@ const verifySyntheticWarehouse = async () => {
 		assert.throws(() => querySpark(compose, versionsQuery));
 
 		runPython(`from pathlib import Path; Path(${JSON.stringify(target)}).unlink()`);
-		await waitForRun("incremental");
+		await waitForRun(scheduledRun);
 		assert.equal(querySpark(compose, versionsQuery), expectedVersions, "Recovered incremental facts");
+		console.log(`Airflow scheduler completed ${scheduledRun}`);
 
 		trigger("monthly-replay", "2026-05");
 		await waitForRun("monthly-replay");

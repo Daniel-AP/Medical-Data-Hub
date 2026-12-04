@@ -3,6 +3,7 @@ import { setTimeout } from "node:timers/promises";
 import type { createCompose } from "../compose.ts";
 
 export const dagId = "medical_data_hub_olap";
+type AirflowRun = { run_id: string; state: string; run_after: string };
 
 export const waitFor = async (check: () => boolean, label: string) => {
 
@@ -21,16 +22,16 @@ export const createAirflow = (compose: ReturnType<typeof createCompose>) => {
 	const trigger = (runId: string, scheduledMonth: string | null = null) => cli(
 		"dags", "trigger", dagId, "-r", runId, "-c", JSON.stringify({ scheduled_month: scheduledMonth }),
 	);
+	const listRuns = () => JSON.parse(cli("dags", "list-runs", dagId, "-o", "json")) as AirflowRun[];
 	const waitForRun = (runId: string) => waitFor(() => {
 
-		const runs = JSON.parse(cli("dags", "list-runs", dagId, "-o", "json")) as { run_id: string; state: string }[];
-		const state = runs.find(run => run.run_id === runId)?.state;
+		const state = listRuns().find(run => run.run_id === runId)?.state;
 		assert.notEqual(state, "failed", `Airflow run ${runId} failed`);
 
 		return state === "success";
 
 	}, runId);
 
-	return { cli, trigger, waitForRun };
+	return { cli, trigger, listRuns, waitForRun };
 
 };
