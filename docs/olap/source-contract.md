@@ -1,46 +1,19 @@
 # Source Contract
 
-The Phase 1 submission was commit `08b4d8c9dc7df6aaba21a2547bda986bbb18ac59`. Phase 2 adds appointment creation time, a per-appointment version, and a dedicated PostgreSQL reader. See the [OLTP schema](../../apps/api/prisma/schema.prisma).
+Phase 1 commit `08b4d8c9dc7df6aaba21a2547bda986bbb18ac59`. Phase 2 adds `created_at`, `version`, and a read-only account. [OLTP schema](../../apps/api/prisma/schema.prisma)
 
-## Extraction schema
+| Table | Columns and PostgreSQL types |
+| --- | --- |
+| `appointments` | UUID: `clinic_id`, `appointment_id`, `professional_id`, `service_id`, `previous_appointment_id`. TIMESTAMPTZ(3): `created_at`, `start_at`, `end_at`. `state` (appointment_state), `version` (BIGINT) |
+| `clinics` | UUID: `clinic_id`. `name` (VARCHAR(200)), `time_zone` (VARCHAR(64)) |
+| `professionals` | UUID: `clinic_id`, `professional_id`, `specialty_id` |
+| `services` | UUID: `clinic_id`, `service_id`, `specialty_id`. `name` (VARCHAR(200)), `duration_minutes` (INTEGER) |
+| `specialties` | UUID: `clinic_id`, `specialty_id`. `name` (VARCHAR(100)) |
 
-| Source | PostgreSQL type | Nullable | Meaning |
-| --- | --- | --- | --- |
-| `appointments.clinic_id` | `UUID` | No | Clinic responsible for the appointment. |
-| `appointments.appointment_id` | `UUID` | No | Appointment identifier. |
-| `appointments.professional_id` | `UUID` | No | Professional scheduled to provide care. |
-| `appointments.service_id` | `UUID` | No | Service booked for the appointment. |
-| `appointments.created_at` | `TIMESTAMPTZ(3)` | Yes | Absolute creation instant. PostgreSQL assigns it at insertion. `NULL` represents an unknown creation instant for appointments already present at migration. |
-| `appointments.start_at` | `TIMESTAMPTZ(3)` | No | Inclusive start of scheduled care. |
-| `appointments.end_at` | `TIMESTAMPTZ(3)` | No | Exclusive end of scheduled care. |
-| `appointments.state` | `appointment_state` | No | Current state (`reserved`, `attended`, `absent`, `cancelled`, or `rescheduled`). |
-| `appointments.previous_appointment_id` | `UUID` | Yes | Appointment this row replaces within the same clinic. `NULL` denotes an appointment created without a predecessor. |
-| `appointments.version` | `BIGINT` | No | Version of the state for the same `clinic_id` and `appointment_id`. Version `1` represents a newly inserted appointment or the initial observable state of a preexisting appointment. |
-| `clinics.clinic_id` | `UUID` | No | Clinic identifier. |
-| `clinics.name` | `VARCHAR(200)` | No | Clinic name. |
-| `clinics.time_zone` | `VARCHAR(64)` | No | Named time zone used to interpret the clinic's local schedule. |
-| `professionals.clinic_id` | `UUID` | No | Clinic that owns the professional profile. |
-| `professionals.professional_id` | `UUID` | No | Professional identifier. |
-| `professionals.specialty_id` | `UUID` | No | Specialty currently assigned to the professional. |
-| `services.clinic_id` | `UUID` | No | Clinic that offers the service. |
-| `services.service_id` | `UUID` | No | Service identifier. |
-| `services.specialty_id` | `UUID` | No | Specialty required to provide the service. |
-| `services.name` | `VARCHAR(200)` | No | Service name. |
-| `services.duration_minutes` | `INTEGER` | No | Catalog duration of the service in minutes. |
-| `specialties.clinic_id` | `UUID` | No | Clinic that owns the specialty. |
-| `specialties.specialty_id` | `UUID` | No | Specialty identifier. |
-| `specialties.name` | `VARCHAR(100)` | No | Specialty name. |
+Only `created_at` (unknown on old rows) and `previous_appointment_id` (no linked appointment) can be null. Times are in UTC. Use `clinics.time_zone` for local dates. Join by clinic and entity ID.
 
-Represent appointment instants in UTC. Use `clinics.time_zone` to interpret local dates and times. Join dimensions and appointment predecessors by `clinic_id` and the referenced identifier.
+New appointments start at version 1. Cancellation and outcomes update the state and version in one transaction. Rescheduling marks the original `rescheduled` and creates a `reserved` appointment with its own creation time and a link to the original. The other states are `attended`, `absent`, and `cancelled`. [Version migration](../../apps/api/prisma/migrations/20261130000000_add_appointment_source_metadata/migration.sql), [appointment writes](../../apps/api/src/database/appointments.ts)
 
-## Appointment changes
+The [reader role](../../apps/api/prisma/migrations/20261130010000_add_olap_reader/migration.sql) can select only these columns across clinics. It uses UTC and has no write access or RLS bypass. [Local setup](analytical-environment.md)
 
-The [appointment metadata migration](../../apps/api/prisma/migrations/20261130000000_add_appointment_source_metadata/migration.sql) increments the version whenever the state changes, in the same transaction as the change. Cancellation and outcome registration keep the appointment's identity and creation time. Rescheduling increments the original appointment's version as it becomes `rescheduled` and inserts a separate `reserved` appointment with its own creation time, version `1`, and `previous_appointment_id` pointing to the original. See the [appointment write paths](../../apps/api/src/database/appointments.ts).
-
-## Reader permissions
-
-The [reader migration](../../apps/api/prisma/migrations/20261130010000_add_olap_reader/migration.sql) creates `medical_data_hub_olap_reader` for the trusted extraction service. PostgreSQL grants `SELECT` on the listed columns and applies reader-specific policies on those five tables to allow reads across clinics. The role has no API role memberships or RLS bypass privilege. Its default session time zone is UTC.
-
-After deploying the migration, provision the reader password through a privileged PostgreSQL connection. In `psql`, use `\password medical_data_hub_olap_reader` to enter it interactively. Supply the resulting connection credentials to the extraction service through its environment.
-
-Use only the listed columns in analytical outputs. Keep patient identifiers and contacts, clinical notes, user identifiers, cancellation metadata, and credentials out of analytical data and logs. Use synthetic records for verification.
+Use synthetic records. Keep patient IDs, contacts, notes, user IDs, cancellation details, and secrets out of analytical files and logs.
