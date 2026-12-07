@@ -73,8 +73,30 @@ def importDashboard():
 		db.session.flush()
 
 	ImportDashboardsCommand(contents, overwrite=True).run()
+	dashboard = db.session.query(Dashboard).filter_by(slug="medical-data-hub-olap").one()
 
-	return db.session.query(Dashboard).filter_by(slug="medical-data-hub-olap").one()
+	# Dashboard imports keep the configuration of charts that already exist.
+	charts = {str(chart.uuid): chart for chart in dashboard.slices}
+	for path in (assetPath/"charts").glob("*.yaml"):
+
+		config = yaml.safe_load(path.read_text(encoding="utf-8"))
+		temporalColumn = config["params"].get("granularity_sqla")
+		if temporalColumn is None:
+			continue
+
+		chart = charts[config["uuid"]]
+		params = json.loads(chart.params)
+		params["granularity_sqla"] = temporalColumn
+		chart.params = json.dumps(params)
+
+		if chart.query_context:
+
+			queryContext = json.loads(chart.query_context)
+			for query in queryContext["queries"]:
+				query["granularity"] = temporalColumn
+			chart.query_context = json.dumps(queryContext)
+
+	return dashboard
 
 
 def initialize():

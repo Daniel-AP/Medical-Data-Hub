@@ -9,8 +9,9 @@ params:
   groupby: ["scheduled_month","service_id","service_name","state"]
   metrics: [appointment_count]
   adhoc_filters: []
+  granularity_sqla: scheduled_date
   row_limit: 1000
 query_context: >-
   {"datasource": {"id": 0, "type": "table"},
-  "queries": [{"columns": ["scheduled_month","service_id","service_name","state"], "metrics": ["appointment_count"], "row_limit": 1000}],
+  "queries": [{"columns": ["scheduled_month","service_id","service_name","state"], "metrics": ["appointment_count"], "granularity": "scheduled_date", "row_limit": 1000}],
   "result_format": "json", "result_type": "full"}

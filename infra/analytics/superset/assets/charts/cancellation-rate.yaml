@@ -11,8 +11,9 @@ params:
   y_axis_format: ".1%"
   metrics: [cancellation_rate]
   adhoc_filters: []
+  granularity_sqla: scheduled_date
   row_limit: 1000
 query_context: >-
   {"datasource": {"id": 0, "type": "table"},
-  "queries": [{"columns": ["service_name","service_id"], "metrics": ["cancellation_rate"], "row_limit": 1000}],
+  "queries": [{"columns": ["service_name","service_id"], "metrics": ["cancellation_rate"], "granularity": "scheduled_date", "row_limit": 1000}],
   "result_format": "json", "result_type": "full"}
